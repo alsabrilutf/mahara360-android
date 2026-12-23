@@ -26,7 +26,44 @@ jobs:
           mkdir project
           unzip -o MAHARA360_Android_Project.zip -d project
           find project -name settings.gradle -o -name settings.gradle.kts
+          
+      - name: Add MAHARA app icon
+        run: |
+          python3 - <<'PY'
+          import os
+          import shutil
+          import xml.etree.ElementTree as ET
 
+          icon = "MAHARA360_App_Icon_512(1).png"
+          if not os.path.exists(icon):
+              raise FileNotFoundError(icon)
+
+          manifest = None
+          for root, dirs, files in os.walk("project"):
+              if "AndroidManifest.xml" in files:
+                  candidate = os.path.join(root, "AndroidManifest.xml")
+                  if "/src/main/" in candidate:
+                      manifest = candidate
+                      break
+
+          if not manifest:
+              raise FileNotFoundError("AndroidManifest.xml")
+
+          app_dir = os.path.dirname(manifest)
+          res_dir = os.path.join(app_dir, "res")
+
+          for density in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]:
+              folder = os.path.join(res_dir, "mipmap-" + density)
+              os.makedirs(folder, exist_ok=True)
+              shutil.copy(icon, os.path.join(folder, "ic_launcher.png"))
+
+          tree = ET.parse(manifest)
+          application = tree.getroot().find("application")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          application.set(ns + "icon", "@mipmap/ic_launcher")
+          tree.write(manifest, encoding="utf-8", xml_declaration=True)
+          print("MAHARA icon added successfully")
+          PY
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
