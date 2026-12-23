@@ -6,6 +6,7 @@ on:
   push:
     paths:
       - 'MAHARA360_Android_Project.zip'
+      - 'MAHARA360_App_Icon_512(1).png'
       - '.github/workflows/build-apk.yml'
 
 jobs:
@@ -16,18 +17,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check ZIP file
+      - name: Check project ZIP
         run: |
           ls -la
           unzip -l MAHARA360_Android_Project.zip
 
-      - name: Extract project
+      - name: Extract Android project
         run: |
           mkdir project
           unzip -o MAHARA360_Android_Project.zip -d project
-          find project -name settings.gradle -o -name settings.gradle.kts
-          
-      - name: Add MAHARA app icon
+          PROJECT_DIR=$(dirname "$(find project -name settings.gradle -print -quit)")
+          if [ -z "$PROJECT_DIR" ] || [ "$PROJECT_DIR" = "project" ]; then
+            echo "Gradle project root was not found."
+            exit 1
+          fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $PROJECT_DIR"
+
+      - name: Add MAHARA icon and app name
         run: |
           python3 - <<'PY'
           import os
@@ -35,19 +42,20 @@ jobs:
           import xml.etree.ElementTree as ET
 
           icon = "MAHARA360_App_Icon_512(1).png"
-          if not os.path.exists(icon):
-              raise FileNotFoundError(icon)
 
-          manifest = None
-          for root, dirs, files in os.walk("project"):
-              if "AndroidManifest.xml" in files:
-                  candidate = os.path.join(root, "AndroidManifest.xml")
-                  if "/src/main/" in candidate:
-                      manifest = candidate
-                      break
+          if not os.path.isfile(icon):
+              raise FileNotFoundError("App icon not found: " + icon)
 
-          if not manifest:
-              raise FileNotFoundError("AndroidManifest.xml")
+          manifest = os.path.join(
+              os.environ["PROJECT_DIR"],
+              "app",
+              "src",
+              "main",
+              "AndroidManifest.xml"
+          )
+
+          if not os.path.isfile(manifest):
+              raise FileNotFoundError("AndroidManifest.xml not found")
 
           app_dir = os.path.dirname(manifest)
           res_dir = os.path.join(app_dir, "res")
@@ -55,15 +63,36 @@ jobs:
           for density in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]:
               folder = os.path.join(res_dir, "mipmap-" + density)
               os.makedirs(folder, exist_ok=True)
-              shutil.copy(icon, os.path.join(folder, "ic_launcher.png"))
+              shutil.copy2(
+                  icon,
+                  os.path.join(folder, "ic_launcher.png")
+              )
+
+          ET.register_namespace(
+              "android",
+              "http://schemas.android.com/apk/res/android"
+          )
 
           tree = ET.parse(manifest)
-          application = tree.getroot().find("application")
-          ns = "{http://schemas.android.com/apk/res/android}"
-          application.set(ns + "icon", "@mipmap/ic_launcher")
-          tree.write(manifest, encoding="utf-8", xml_declaration=True)
-          print("MAHARA icon added successfully")
+          root = tree.getroot()
+          application = root.find("application")
+
+          if application is None:
+              raise RuntimeError("Application element not found")
+
+          android = "{http://schemas.android.com/apk/res/android}"
+          application.set(android + "icon", "@mipmap/ic_launcher")
+          application.set(android + "label", "الخدمات الرقمية")
+
+          tree.write(
+              manifest,
+              encoding="utf-8",
+              xml_declaration=True
+          )
+
+          print("Icon and app name updated successfully.")
           PY
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
@@ -77,8 +106,6 @@ jobs:
 
       - name: Build APK
         run: |
-          cd project
-          PROJECT_DIR=$(find . -name settings.gradle -printf '%h\n' | head -n 1)
           cd "$PROJECT_DIR"
           gradle assembleDebug
 
@@ -87,3 +114,4 @@ jobs:
         with:
           name: MAHARA360-APK
           path: project/**/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
